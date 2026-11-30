@@ -18,7 +18,7 @@ const pick = arr => arr[Math.floor(Math.random() * arr.length)];
 tx(() => {
   // ---- admin ----
   if (!get("SELECT id FROM users WHERE username = 'admin'")) {
-    run(`INSERT INTO users(name, username, password_hash, role, created_at) VALUES ('مدير النظام','admin',?, 'admin', ?)`, hashPassword('admin123'), now());
+    run(`INSERT INTO users(name, username, password_hash, role, created_at) VALUES ('مدير النظام','admin',?, 'admin', ?)`, hashPassword(process.env.ADMIN_PASSWORD || 'admin123'), now());
   } else {
     run("UPDATE users SET must_change_password = 0 WHERE username = 'admin'");
   }
@@ -184,5 +184,5 @@ tx(() => {
 });
 
 console.log('✔ تم تحميل البيانات التجريبية');
-console.log('  الإدارة:  admin / admin123   |  المشرف: supervisor / 123456');
+console.log(`  الإدارة:  admin / ${process.env.ADMIN_PASSWORD ? '(ADMIN_PASSWORD)' : 'admin123'}   |  المشرف: supervisor / 123456`);
 console.log('  الموظفين: tech1 … tech5 / 123456');

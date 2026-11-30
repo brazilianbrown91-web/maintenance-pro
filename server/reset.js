@@ -20,7 +20,7 @@ try {
   console.error('✖ تعذر حذف قاعدة البيانات — تأكد من إيقاف الخادم أولاً.', err.code || '');
   process.exit(1);
 }
-const up = path.join(__dirname, '..', 'uploads');
+const up = process.env.UPLOAD_DIR || (process.env.DATA_DIR ? path.join(DATA_DIR, 'uploads') : path.join(__dirname, '..', 'uploads'));
 for (const f of fs.existsSync(up) ? fs.readdirSync(up) : []) {
   if (f !== '.gitkeep') fs.unlinkSync(path.join(up, f));
 }

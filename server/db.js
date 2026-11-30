@@ -6,6 +6,9 @@ const { DatabaseSync } = require('node:sqlite');
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const DB_FILE = path.join(DATA_DIR, 'maintenance.db');
+// Photos: inside DATA_DIR when it is set (one persistent volume holds everything), else ./uploads
+const UPLOAD_DIR = process.env.UPLOAD_DIR || (process.env.DATA_DIR ? path.join(DATA_DIR, 'uploads') : path.join(__dirname, '..', 'uploads'));
+fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
 const db = new DatabaseSync(DB_FILE);
 db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
@@ -240,4 +243,4 @@ function getSettings() {
   return out;
 }
 
-module.exports = { db, all, get, run, tx, getSetting, setSetting, getSettings, DB_FILE, DATA_DIR };
+module.exports = { db, all, get, run, tx, getSetting, setSetting, getSettings, DB_FILE, DATA_DIR, UPLOAD_DIR };

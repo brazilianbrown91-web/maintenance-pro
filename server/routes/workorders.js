@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const r = require('../router');
-const { all, get, run, tx } = require('../db');
+const { all, get, run, tx, UPLOAD_DIR } = require('../db');
 const {
   fail, now, today, str, num, oneOf, date, audit, notify, notifyStaff, nextWoNumber, slaDueDate,
   recalcCosts, closeOpenTimeLogs, systemComment, syncAssetStatus
@@ -11,8 +11,6 @@ const {
 const { needAuth, needStaff, needTech, isStaff } = require('../auth');
 const { safeJson } = require('./core');
 
-const UPLOAD_DIR = path.join(__dirname, '..', '..', 'uploads');
-fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
 const OPEN = "('new','assigned','in_progress','on_hold')";
 const TYPES = ['corrective', 'preventive', 'emergency', 'inspection', 'request'];

@@ -2,9 +2,10 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const { URL } = require('url');
 
-const { get, run } = require('./db');
+const { db, get, run, UPLOAD_DIR, DATA_DIR } = require('./db');
 const { HttpError, hashPassword, now } = require('./lib');
 const { authenticate } = require('./auth');
 const router = require('./router');
@@ -14,17 +15,31 @@ const { runPmScheduler } = require('./routes/core');
 require('./routes/workorders');
 require('./routes/reports');
 
-const PORT = Number(process.env.PORT) || 3000;
+// Port: --port=8080 on the command line, or the PORT environment variable, default 3000
+const argPort = (process.argv.find(a => a.startsWith('--port=')) || '').split('=')[1];
+const PORT = Number(argPort) || Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || '0.0.0.0';
 const ROOT = path.join(__dirname, '..');
 const MAX_BODY = 8 * 1024 * 1024;
 
-// ---------- first run: create default admin ----------
-if (!get("SELECT id FROM users WHERE role = 'admin' LIMIT 1")) {
-  run(`INSERT INTO users(name, username, password_hash, role, must_change_password, created_at) VALUES (?,?,?,?,1,?)`,
-    'مدير النظام', 'admin', hashPassword('admin123'), 'admin', now());
-  console.log('✔ تم إنشاء حساب المدير الافتراضي:  admin / admin123  (غيّر كلمة المرور بعد أول دخول)');
+// ---------- optional: load demo data on an empty database (SEED_DEMO=1) ----------
+if (process.env.SEED_DEMO === '1' && get('SELECT COUNT(*) c FROM assets').c === 0) {
+  require('./seed-demo');
 }
+
+// ---------- first run: create default admin ----------
+// On a public server set ADMIN_PASSWORD so the default password is never exposed.
+if (!get("SELECT id FROM users WHERE role = 'admin' LIMIT 1")) {
+  const pw = process.env.ADMIN_PASSWORD || 'admin123';
+  run(`INSERT INTO users(name, username, password_hash, role, must_change_password, created_at) VALUES (?,?,?,?,?,?)`,
+    'مدير النظام', 'admin', hashPassword(pw), 'admin', process.env.ADMIN_PASSWORD ? 0 : 1, now());
+  console.log(process.env.ADMIN_PASSWORD
+    ? '✔ تم إنشاء حساب المدير: admin (كلمة المرور من ADMIN_PASSWORD)'
+    : '✔ تم إنشاء حساب المدير الافتراضي:  admin / admin123  (غيّر كلمة المرور بعد أول دخول)');
+}
+
+// Behind a hosting proxy (Railway/Render/Nginx) read the real client IP from X-Forwarded-For
+const TRUST_PROXY = process.env.TRUST_PROXY === '1' || !!process.env.RAILWAY_ENVIRONMENT;
 
 // ---------- static files ----------
 const MIME = {
@@ -32,21 +47,27 @@ const MIME = {
   '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json'
 };
-const STATIC_DIRS = { admin: 'admin', employee: 'employee', shared: 'shared', uploads: 'uploads' };
+const STATIC_DIRS = { admin: 'admin', employee: 'employee', shared: 'shared' };
 
 function serveStatic(req, res, pathname) {
-  let rel;
+  let base, file;
   const seg = pathname.split('/')[1] || '';
-  if (pathname === '/' || pathname === '/index.html') rel = 'public/index.html';
-  else if (STATIC_DIRS[seg]) {
-    const rest = pathname.slice(seg.length + 1);
-    rel = path.join(STATIC_DIRS[seg], rest === '' || rest === '/' ? 'index.html' : rest);
-    if (pathname === `/${seg}` ) { res.writeHead(301, { Location: `/${seg}/` }); return res.end(); }
-  } else rel = path.join('public', pathname);
-
-  const base = path.join(ROOT, rel.split(path.sep)[0]);
-  const file = path.normalize(path.join(ROOT, rel));
-  if (!file.startsWith(base)) { res.writeHead(403); return res.end(); }
+  if (seg === 'uploads') {
+    // uploaded photos live in UPLOAD_DIR (may be on a persistent volume)
+    base = UPLOAD_DIR;
+    file = path.normalize(path.join(UPLOAD_DIR, pathname.slice('/uploads'.length)));
+  } else {
+    let rel;
+    if (pathname === '/' || pathname === '/index.html') rel = path.join('public', 'index.html');
+    else if (STATIC_DIRS[seg]) {
+      const rest = pathname.slice(seg.length + 1);
+      rel = path.join(STATIC_DIRS[seg], rest === '' || rest === '/' ? 'index.html' : rest);
+      if (pathname === `/${seg}`) { res.writeHead(301, { Location: `/${seg}/` }); return res.end(); }
+    } else rel = path.join('public', pathname);
+    base = path.join(ROOT, rel.split(path.sep)[0]);
+    file = path.normalize(path.join(ROOT, rel));
+  }
+  if (!file.startsWith(base + path.sep)) { res.writeHead(403); return res.end(); }
   fs.stat(file, (err, st) => {
     if (err || !st.isFile()) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('الصفحة غير موجودة'); }
     const ext = path.extname(file).toLowerCase();
@@ -103,7 +124,8 @@ const server = http.createServer(async (req, res) => {
   if (!route) return sendJson(res, 404, { error: 'المسار غير موجود' });
 
   try {
-    req.ip = (req.socket.remoteAddress || '').replace('::ffff:', '');
+    const fwd = TRUST_PROXY ? String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() : '';
+    req.ip = (fwd || req.socket.remoteAddress || '').replace('::ffff:', '');
     req.query = Object.fromEntries(url.searchParams);
     req.params = route.params;
     req.body = await readBody(req);
@@ -120,19 +142,57 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+// Addresses other devices on the company network can use (phones, other PCs)
+function lanAddresses() {
+  const out = [];
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const a of list || []) if (a.family === 'IPv4' && !a.internal) out.push(a.address);
+  }
+  return out;
+}
+
+// ---------- automatic daily backup: DATA_DIR/backups, keeps the last BACKUP_KEEP days ----------
+const BACKUP_DIR = path.join(DATA_DIR, 'backups');
+const BACKUP_KEEP = Number(process.env.BACKUP_KEEP) || 14;
+function dailyBackup() {
+  try {
+    fs.mkdirSync(BACKUP_DIR, { recursive: true });
+    const file = path.join(BACKUP_DIR, `backup-${new Date().toISOString().slice(0, 10)}.db`);
+    if (fs.existsSync(file)) return;
+    db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
+    const old = fs.readdirSync(BACKUP_DIR).filter(f => /^backup-\d{4}-\d{2}-\d{2}\.db$/.test(f)).sort().slice(0, -BACKUP_KEEP);
+    for (const f of old) fs.unlinkSync(path.join(BACKUP_DIR, f));
+    console.log(`✔ نسخة احتياطية يومية: ${file}`);
+  } catch (e) { console.error('Backup error', e.message); }
+}
+
+server.on('error', err => {
+  if (err.code === 'EADDRINUSE') console.error(`✖ المنفذ ${PORT} مستخدم — النظام يعمل مسبقاً، أو شغّله على منفذ آخر:  --port=8080`);
+  else console.error(err);
+  process.exit(1);
+});
+
 server.listen(PORT, HOST, () => {
   const created = runPmScheduler();
-  console.log('━'.repeat(56));
+  dailyBackup();
+  const ips = HOST === '0.0.0.0' ? lanAddresses() : [];
+  console.log('━'.repeat(60));
   console.log('  نظام إدارة الصيانة يعمل الآن');
   console.log(`  بوابة الإدارة   →  http://localhost:${PORT}/admin/`);
   console.log(`  بوابة الموظفين  →  http://localhost:${PORT}/employee/`);
+  if (ips.length) {
+    console.log('  من الجوالات والأجهزة الأخرى في الشبكة:');
+    for (const ip of ips) console.log(`     http://${ip}:${PORT}/employee/`);
+  }
   if (created) console.log(`  تم توليد ${created} أمر صيانة وقائية`);
-  console.log('━'.repeat(56));
+  console.log('  لإيقاف النظام: Ctrl+C');
+  console.log('━'.repeat(60));
 });
 
-// Preventive maintenance scheduler: hourly
+// Hourly: preventive-maintenance scheduler + daily backup check
 setInterval(() => {
   try { runPmScheduler(); } catch (e) { console.error('PM scheduler error', e); }
+  dailyBackup();
 }, 60 * 60 * 1000);
 
 module.exports = server;

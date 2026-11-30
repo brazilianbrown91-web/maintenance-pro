@@ -1,0 +1,6 @@
+.git
+.claude
+data
+uploads
+node_modules
+*.log

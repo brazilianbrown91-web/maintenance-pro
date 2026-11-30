@@ -1,0 +1,16 @@
+{
+  "name": "maintenance-pro",
+  "version": "1.0.0",
+  "description": "نظام إدارة الصيانة للشركات - بوابة الإدارة وبوابة الموظفين",
+  "main": "server/index.js",
+  "private": true,
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "demo": "node server/seed-demo.js",
+    "reset": "node server/reset.js",
+    "set-password": "node server/set-password.js"
+  }
+}

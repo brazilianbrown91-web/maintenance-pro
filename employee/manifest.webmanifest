@@ -1,0 +1,12 @@
+{
+  "name": "بوابة الموظفين - نظام الصيانة",
+  "short_name": "الصيانة",
+  "start_url": "/employee/",
+  "scope": "/employee/",
+  "display": "standalone",
+  "dir": "rtl",
+  "lang": "ar",
+  "background_color": "#f4f6fa",
+  "theme_color": "#1d4ed8",
+  "icons": [{ "src": "/shared/favicon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}
